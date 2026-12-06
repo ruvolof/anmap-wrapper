@@ -37,7 +37,17 @@
         android:layout_height="wrap_content"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
+        android:contentDescription="@string/scan_button_description"
         app:srcCompat="@android:drawable/ic_menu_send" />
+
+    <ImageButton
+        android:id="@+id/command_history_button"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:contentDescription="@string/command_history_button_description"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toStartOf="@id/scan_control_button"
+        app:srcCompat="@android:drawable/ic_menu_recent_history" />
 
     <EditText
         android:id="@+id/nmap_command_input"
@@ -50,7 +60,7 @@
         android:scrollbars="vertical"
         android:hint="@string/nmap_hint"
         app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toStartOf="@+id/scan_control_button"
+        app:layout_constraintEnd_toStartOf="@+id/command_history_button"
         app:layout_constraintStart_toStartOf="parent" />
 
     <ScrollView

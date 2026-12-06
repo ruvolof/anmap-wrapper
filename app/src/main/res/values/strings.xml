@@ -20,9 +20,17 @@
     <string name="parser_output_unavailable">No scan output available to parse.</string>
     <string name="parser_parse_failed">Could not parse the scan output. It may be incomplete because the scan did not finish.</string>
     <string name="parser_no_hosts">The scan did not report any host.</string>
+    <string name="scan_button_description">Start or stop the scan</string>
+    <string name="command_history_button_description">Command history</string>
     <string name="title_activity_settings">Settings</string>
 
     <!-- Preferences -->
+    <string name="command_history_header">Command History</string>
+    <string name="clear_command_history_preference_title">Clear command history</string>
+    <string name="clear_command_history_preference_summary">Removes all the commands saved in the history.</string>
+    <string name="clear_command_history_confirm">Remove all the commands saved in the history?</string>
+    <string name="clear_command_history_confirm_button">Clear</string>
+    <string name="command_history_cleared">Command history cleared.</string>
     <string name="experimental_features_header">Experimental Features</string>
     <string name="xml_parser_preference_title">XML Parser</string>
     <string name="xml_parser_preference_summary">Shows a button to parse the xml output when the scan finishes.</string>

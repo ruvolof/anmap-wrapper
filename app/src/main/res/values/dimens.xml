@@ -1,0 +1,7 @@
+<resources>
+    <dimen name="command_history_row_min_height">48dp</dimen>
+    <dimen name="command_history_row_vertical_padding">12dp</dimen>
+    <dimen name="command_history_vertical_padding">8dp</dimen>
+    <dimen name="command_history_elevation">8dp</dimen>
+    <dimen name="command_history_corner_radius">4dp</dimen>
+</resources>

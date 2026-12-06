@@ -8,11 +8,20 @@ import android.util.Log
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.view.ViewTreeObserver
+import android.widget.FrameLayout
+import android.widget.ListView
+import android.widget.PopupWindow
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.preference.PreferenceManager
+import com.google.android.material.shape.MaterialShapeDrawable
+import com.werebug.anmapwrapper.MainActivity.Companion.HISTORY_MAX_HEIGHT_ROWS
 import com.werebug.anmapwrapper.databinding.ActivityMainBinding
 import com.werebug.anmapwrapper.parser.ParserActivity
 import java.io.File
@@ -22,6 +31,8 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
   companion object {
     const val LOG_TAG = "ANMAPWRAPPER_CUSTOM_LOG"
     const val XML_OUTPUT_FILE = "tmp/scan_output.xml"
+    private const val HISTORY_MAX_HEIGHT_ROWS = 6
+    private const val KEYBOARD_HIDE_TIMEOUT_MS = 500L
   }
 
   private val viewModel: MainViewModel by viewModels()
@@ -29,6 +40,9 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
   private lateinit var libDir: String
   private lateinit var nmapExecutablePath: String
   private lateinit var sharedPreferences: SharedPreferences
+  private lateinit var commandHistory: CommandHistory
+  private var historyPopup: PopupWindow? = null
+  private var cancelPendingHistory: (() -> Unit)? = null
   private var displayedLen = 0
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,11 +50,13 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
     libDir = applicationInfo.nativeLibraryDir
     nmapExecutablePath = "$libDir/libnmap.so"
     sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this)
+    commandHistory = CommandHistory(this)
     binding = ActivityMainBinding.inflate(layoutInflater)
     setContentView(binding.root)
     binding.scanControlButton.setOnClickListener(this)
     binding.parseOutputButton.setOnClickListener(this)
     binding.clearOutputButton.setOnClickListener(this)
+    binding.commandHistoryButton.setOnClickListener(this)
     displayedLen = viewModel.outputSnapshot().length
     syncOutputView()
     viewModel.outputLen.observe(this) { len ->
@@ -76,6 +92,12 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
     }
   }
 
+  override fun onResume() {
+    super.onResume()
+    // The history can be cleared from the settings screen.
+    syncCommandHistoryButton()
+  }
+
   private fun syncOutputView() {
     binding.outputTextView.setText(
       when {
@@ -88,6 +110,9 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
   }
 
   override fun onDestroy() {
+    cancelPendingHistory?.invoke()
+    historyPopup?.dismiss()
+    historyPopup = null
     super.onDestroy()
     if (isFinishing) {
       cleanTmpFiles()
@@ -102,7 +127,6 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
   override fun onOptionsItemSelected(item: MenuItem): Boolean {
     return when (item.itemId) {
       R.id.action_settings -> {
-        // Handle Settings click
         startSettingsActivity()
         true
       }
@@ -132,8 +156,10 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
     when (error.kind) {
       NmapCommandBuilder.ErrorKind.INVALID_SUDO_SYNTAX ->
         getString(R.string.invalid_sudo_syntax)
+
       NmapCommandBuilder.ErrorKind.INVALID_NMAP_SYNTAX ->
         getString(R.string.invalid_nmap_syntax)
+
       NmapCommandBuilder.ErrorKind.RESERVED_FLAG ->
         getString(R.string.reserved_nmap_flag_error, error.flag)
     }
@@ -157,9 +183,15 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
             return
           }
         }
+        commandHistory.add(binding.nmapCommandInput.text.toString())
+        syncCommandHistoryButton()
         cleanTmpFiles()
         Log.d(LOG_TAG, command.toString())
         viewModel.startScan(command)
+      }
+
+      R.id.command_history_button -> {
+        showCommandHistoryAfterKeyboard()
       }
 
       R.id.parse_output_button -> {
@@ -172,6 +204,106 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
         hidePostScanButtons()
       }
     }
+  }
+
+  /**
+   * The popup takes the focus, which closes the keyboard and resizes the layout under it, so a
+   * popup shown straight away would first appear above the keyboard and then jump down. Close
+   * the keyboard first and show the popup once the layout no longer reserves space for it.
+   */
+  private fun showCommandHistoryAfterKeyboard() {
+    cancelPendingHistory?.invoke()
+    val root = binding.root
+    if (ViewCompat.getRootWindowInsets(root)?.isVisible(WindowInsetsCompat.Type.ime()) != true) {
+      showCommandHistory()
+      return
+    }
+    val observer = root.viewTreeObserver
+    val showNow = Runnable {
+      cancelPendingHistory?.invoke()
+      showCommandHistory()
+    }
+    val layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
+      if (ViewCompat.getRootWindowInsets(root)?.isVisible(WindowInsetsCompat.Type.ime()) != true) {
+        showNow.run()
+      }
+    }
+    cancelPendingHistory = {
+      cancelPendingHistory = null
+      root.removeCallbacks(showNow)
+      if (observer.isAlive) observer.removeOnGlobalLayoutListener(layoutListener)
+    }
+    observer.addOnGlobalLayoutListener(layoutListener)
+    // Fallback for keyboards that hide without triggering a layout (e.g. floating ones).
+    root.postDelayed(showNow, KEYBOARD_HIDE_TIMEOUT_MS)
+    WindowCompat.getInsetsController(window, root).hide(WindowInsetsCompat.Type.ime())
+  }
+
+  private fun showCommandHistory() {
+    historyPopup?.dismiss()
+    val entries = commandHistory.entries()
+    if (entries.isEmpty()) return
+    val verticalPadding = resources.getDimensionPixelSize(R.dimen.command_history_vertical_padding)
+    val elevation = resources.getDimension(R.dimen.command_history_elevation)
+    val adapter = CommandHistoryAdapter(this, entries)
+    val list = ListView(this).apply {
+      this.adapter = adapter
+      divider = null
+      // Rows have their own (shaded) backgrounds, which would hide a selector drawn behind them.
+      isDrawSelectorOnTop = true
+      clipToPadding = false
+      setPadding(0, verticalPadding, 0, verticalPadding)
+    }
+    val popupWidth = binding.root.width
+    val popup = PopupWindow(
+      list,
+      popupWidth,
+      historyPopupHeight(adapter, popupWidth) + 2 * verticalPadding,
+      true,
+    )
+    popup.setBackgroundDrawable(
+      MaterialShapeDrawable.createWithElevationOverlay(this, elevation).apply {
+        setCornerSize(resources.getDimension(R.dimen.command_history_corner_radius))
+      }
+    )
+    popup.elevation = elevation
+    // Without an exit transition dismiss() removes the window at once, so dismissing it in
+    // onDestroy (e.g. on rotation) does not leak it while the animation would still run.
+    popup.exitTransition = null
+    list.setOnItemClickListener { _, _, position, _ ->
+      val command = entries[position]
+      binding.nmapCommandInput.setText(command)
+      binding.nmapCommandInput.setSelection(command.length)
+      popup.dismiss()
+    }
+    popup.setOnDismissListener { if (historyPopup === popup) historyPopup = null }
+    historyPopup = popup
+    popup.showAsDropDown(binding.nmapCommandInput)
+  }
+
+  /**
+   * Rows wrap long commands over several lines, so they have different heights: measure them
+   * and size the popup to fit them all, up to [HISTORY_MAX_HEIGHT_ROWS] single-line rows.
+   */
+  private fun historyPopupHeight(adapter: CommandHistoryAdapter, width: Int): Int {
+    val maxHeight =
+      HISTORY_MAX_HEIGHT_ROWS * resources.getDimensionPixelSize(R.dimen.command_history_row_min_height)
+    val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
+    val heightSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+    val parent = FrameLayout(this)
+    var height = 0
+    for (position in 0 until adapter.count) {
+      val row = adapter.getView(position, null, parent)
+      row.measure(widthSpec, heightSpec)
+      height += row.measuredHeight
+      if (height >= maxHeight) return maxHeight
+    }
+    return height
+  }
+
+  private fun syncCommandHistoryButton() {
+    binding.commandHistoryButton.visibility =
+      if (commandHistory.entries().isEmpty()) View.GONE else View.VISIBLE
   }
 
   private fun hidePostScanButtons() {
